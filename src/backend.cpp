@@ -8,14 +8,29 @@
 #include <QCollator>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEventLoopLocker>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QImageReader>
+#include <QMutexLocker>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QtConcurrent>
 
+#include <memory>
+
 namespace {
+constexpr int UndoLimit = 50;
+
+Message phrase(const char *source, const QStringList &args = {}, int n = -1) {
+    Message message;
+    message.context = "Backend";
+    message.source = source;
+    message.args = args;
+    message.n = n;
+    return message;
+}
+
 // Trades every punch list starts with; anything typed in is added beside them.
 QStringList defaultTrades() {
     return {QObject::tr("General"),   QObject::tr("Electrical"), QObject::tr("Plumbing"), QObject::tr("HVAC"),
@@ -39,7 +54,7 @@ FileFilter projectFilter() { return {QObject::tr("Corbel projects"), {"*.corbel"
 Backend::Backend(FilePicker *picker, QObject *parent) : QObject(parent), m_picker(picker) {
     if (m_picker) {
         connect(m_picker, &FilePicker::selected, this, &Backend::pickerSelected);
-        connect(m_picker, &FilePicker::failed, this, &Backend::setError);
+        connect(m_picker, &FilePicker::failed, this, [this](const QString &message) { setError(message); });
     }
 }
 
@@ -197,11 +212,25 @@ void Backend::regroup() {
     emit selectionChanged();
 }
 
+int Backend::generation() const {
+    QMutexLocker lock(&m_cacheLock);
+    return m_generation;
+}
+
 QImage Backend::planImage(int id) {
-    if (const QImage *cached = m_planCache.object(id))
-        return *cached;
+    int generation = 0;
+    {
+        QMutexLocker lock(&m_cacheLock);
+        if (const QImage *cached = m_planCache.object(id))
+            return *cached;
+        generation = m_generation;
+    }
     const QImage image = m_store.planImage(id);
-    m_planCache.insert(id, new QImage(image), qMax<qsizetype>(1, image.sizeInBytes() >> 20));
+    QMutexLocker lock(&m_cacheLock);
+    // A request that started before the project changed must not cache the old
+    // picture under an id the new project has reused.
+    if (generation == m_generation && !m_planCache.object(id))
+        m_planCache.insert(id, new QImage(image), qMax<qsizetype>(1, image.sizeInBytes() >> 20));
     return image;
 }
 
@@ -226,14 +255,27 @@ QString Backend::folder() const {
 
 void Backend::rememberFolder(const QString &path) { QSettings().setValue("folder", QFileInfo(path).absolutePath()); }
 
+bool Backend::refuseWhileBusy() {
+    if (m_busy.isEmpty())
+        return false;
+    setError(phrase("Wait until the current work finishes."));
+    return true;
+}
+
 void Backend::newProject() {
+    if (!m_picker || refuseWhileBusy())
+        return;
     m_picker->save("new", tr("New Project"), folder() + "/" + tr("Punch list") + ".corbel", projectFilter());
 }
 
-void Backend::openProject() { m_picker->open("open", tr("Open Project"), {projectFilter()}, false, folder()); }
+void Backend::openProject() {
+    if (!m_picker || refuseWhileBusy())
+        return;
+    m_picker->open("open", tr("Open Project"), {projectFilter()}, false, folder());
+}
 
 void Backend::importPlan() {
-    if (!isOpen() || !m_busy.isEmpty())
+    if (!isOpen() || !m_picker || refuseWhileBusy())
         return;
     m_picker->open("plan", tr("Import Floor Plan"),
                    {{tr("Plans"), {"*.pdf", "*.png", "*.jpg", "*.jpeg", "*.webp"}, {"application/pdf", "image/*"}}},
@@ -241,7 +283,7 @@ void Backend::importPlan() {
 }
 
 void Backend::addPhotos() {
-    if (!m_selectedId)
+    if (!m_selectedId || !m_picker || refuseWhileBusy())
         return;
     const QString pictures = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
     m_picker->open("photos", tr("Add Photos"), {{tr("Images"), {"*.jpg", "*.jpeg", "*.png", "*.webp", "*.heic"}, {"image/*"}}},
@@ -249,7 +291,7 @@ void Backend::addPhotos() {
 }
 
 void Backend::exportReport() {
-    if (!isOpen())
+    if (!isOpen() || !m_picker || refuseWhileBusy())
         return;
     // A filtered report is named for what it holds: "Site punch list - Electrical".
     QString name = tr("%1 punch list").arg(m_name);
@@ -312,7 +354,7 @@ bool Backend::openProjectAt(const QString &path) {
     rememberFolder(m_store.path());
     QSettings().setValue("lastProject", m_store.path());
     clearError();
-    setNotice({});
+    clearNotice();
     emit projectChanged();
     emit currentPlanChanged();
     emit filtersChanged();
@@ -343,16 +385,18 @@ bool Backend::importPlanFrom(const QString &path) {
 // background and adds the floors when it's done, unless the project has been
 // closed or swapped for another in the meantime.
 void Backend::startImport(const QString &path) {
-    if (!isOpen() || !m_busy.isEmpty())
+    if (!isOpen() || refuseWhileBusy())
         return;
-    setBusy(tr("Importing %1…").arg(QFileInfo(path).fileName()));
+    setBusy("Importing %1…", {QFileInfo(path).fileName()});
     const QString project = projectPath();
     using Result = QPair<QList<PlanPage>, QString>;
+    // Holds the process open until the import finishes, even if the window closes.
+    auto locker = std::make_shared<QEventLoopLocker>();
     auto *watcher = new QFutureWatcher<Result>(this);
-    connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, path, project] {
+    connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, locker, path, project] {
         const Result result = watcher->result();
         watcher->deleteLater();
-        setBusy({});
+        clearBusy();
         if (projectPath() != project)
             return;
         if (result.first.isEmpty())
@@ -370,14 +414,24 @@ void Backend::startImport(const QString &path) {
 bool Backend::addPlanPages(const QList<PlanPage> &pages, const QString &path) {
     int first = 0;
     Change change;
+    QString failure;
     for (const auto &page : pages) {
         const int id = m_store.addPlan(page.name, page.png, page.size);
         if (!id) {
-            setError(m_store.error());
+            failure = m_store.error();
             break;
         }
         first = first ? first : id;
         change.append({true, id, {}, m_store.planSnapshot(id, true)});
+    }
+    // A later page failing must not look like a complete import, and must not
+    // leave the floors it did store.
+    if (!failure.isEmpty()) {
+        for (const auto &step : change)
+            m_store.removePlan(step.id);
+        setError(failure);
+        refresh();
+        return false;
     }
     if (!change.isEmpty())
         push(change);
@@ -386,16 +440,23 @@ bool Backend::addPlanPages(const QList<PlanPage> &pages, const QString &path) {
     if (first) {
         clearError();
         m_currentPlan = first;
+        // A floor filter would keep showing the previous floor's list.
+        if (m_filter.floor) {
+            m_filter.floor = 0;
+            emit filtersChanged();
+        }
         emit currentPlanChanged();
     }
     refresh();
     return first != 0;
 }
 
-void Backend::setBusy(const QString &message) {
-    m_busy = message;
+void Backend::setBusy(const char *source, const QStringList &args, int n) {
+    m_busy = source ? phrase(source, args, n) : Message{};
     emit busyChanged();
 }
+
+void Backend::clearBusy() { setBusy(nullptr); }
 
 namespace {
 Backend::LoadedPhoto readPhoto(const QString &path) {
@@ -417,15 +478,16 @@ bool Backend::addPhotosFrom(const QStringList &paths) {
 // for, if it's still there.
 void Backend::startAddPhotos(const QStringList &paths) {
     const int id = m_selectedId;
-    if (!id || !m_busy.isEmpty())
+    if (!id || refuseWhileBusy())
         return;
-    setBusy(tr("Adding %n photos…", nullptr, paths.size()));
+    setBusy("Adding %n photos…", {}, paths.size());
     const QString project = projectPath();
+    auto locker = std::make_shared<QEventLoopLocker>();
     auto *watcher = new QFutureWatcher<LoadedPhoto>(this);
-    connect(watcher, &QFutureWatcher<LoadedPhoto>::finished, this, [this, watcher, paths, project, id] {
+    connect(watcher, &QFutureWatcher<LoadedPhoto>::finished, this, [this, watcher, locker, paths, project, id] {
         const QList<LoadedPhoto> photos = watcher->future().results();
         watcher->deleteLater();
-        setBusy({});
+        clearBusy();
         if (projectPath() == project && m_store.item(id).id)
             addLoadedPhotos(id, paths, photos);
     });
@@ -454,24 +516,25 @@ bool Backend::addLoadedPhotos(int id, const QStringList &paths, const QList<Load
 // A report with many photos takes a while to write, so the window writes it
 // in the background, reading the project through a connection of its own.
 void Backend::startExport(const QString &path) {
-    if (!isOpen() || !m_busy.isEmpty())
+    if (!isOpen() || refuseWhileBusy())
         return;
     QString target = path;
     if (!target.endsWith(".pdf", Qt::CaseInsensitive))
         target += ".pdf";
-    setBusy(tr("Exporting %1…").arg(QFileInfo(target).fileName()));
+    setBusy("Exporting %1…", {QFileInfo(target).fileName()});
+    auto locker = std::make_shared<QEventLoopLocker>();
     auto *watcher = new QFutureWatcher<QString>(this);
-    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, target] {
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, locker, target] {
         const QString error = watcher->result();
         watcher->deleteLater();
-        setBusy({});
+        clearBusy();
         if (!error.isEmpty()) {
             setError(error);
             return;
         }
         clearError();
         m_lastExport = target;
-        setNotice(tr("Report saved to %1").arg(QFileInfo(target).fileName()));
+        setNotice("Report saved to %1", {QFileInfo(target).fileName()});
     });
     watcher->setFuture(QtConcurrent::run([project = projectPath(), target, filter = m_filter] {
         Store store;
@@ -495,7 +558,7 @@ bool Backend::exportReportTo(const QString &path) {
     }
     clearError();
     m_lastExport = target;
-    setNotice(tr("Report saved to %1").arg(QFileInfo(target).fileName()));
+    setNotice("Report saved to %1", {QFileInfo(target).fileName()});
     return true;
 }
 
@@ -517,7 +580,7 @@ int Backend::addItem(double x, double y) {
     item.created = QDateTime::currentDateTime();
     const int id = m_store.insertItem(item);
     if (!id) {
-        setError(m_store.error());
+        setError(m_store.message());
         return 0;
     }
     record(id, {}, false);
@@ -542,7 +605,7 @@ void Backend::setField(int id, const QString &field, const QVariant &value) {
     if (Store::itemToMap(item) == Store::itemToMap(Store::itemFromMap(before)))
         return;
     if (!m_store.updateItem(item)) {
-        setError(m_store.error());
+        setError(m_store.message());
         return;
     }
     record(id, before, false);
@@ -557,7 +620,7 @@ void Backend::moveItem(int id, double x, double y) {
     item.x = qBound(0.0, x, 1.0);
     item.y = qBound(0.0, y, 1.0);
     if (!m_store.updateItem(item)) {
-        setError(m_store.error());
+        setError(m_store.message());
         return;
     }
     record(id, before, false);
@@ -569,7 +632,7 @@ void Backend::removeItem(int id) {
     if (before.isEmpty())
         return;
     if (!m_store.removeItem(id)) {
-        setError(m_store.error());
+        setError(m_store.message());
         return;
     }
     record(id, before, true);
@@ -594,7 +657,7 @@ void Backend::renamePlan(int id, const QString &name) {
     if (before.isEmpty() || name.trimmed().isEmpty() || name.trimmed() == before.value("name"))
         return;
     if (!m_store.renamePlan(id, name.trimmed())) {
-        setError(m_store.error());
+        setError(m_store.message());
         return;
     }
     push({{true, id, before, m_store.planSnapshot(id, false)}});
@@ -607,7 +670,7 @@ void Backend::removePlan(int id) {
     if (before.isEmpty())
         return;
     if (!m_store.removePlan(id)) {
-        setError(m_store.error());
+        setError(m_store.message());
         return;
     }
     push({{true, id, before, {}}});
@@ -647,6 +710,8 @@ void Backend::record(int id, const QVariantMap &before, bool withPhotos) {
 
 void Backend::push(const Change &change) {
     m_undo.append(change);
+    while (m_undo.size() > UndoLimit)
+        m_undo.removeFirst();
     m_redo.clear();
     emit historyChanged();
 }
@@ -654,8 +719,11 @@ void Backend::push(const Change &change) {
 void Backend::forgetImages() {
     // SQLite reuses the ids of deleted rows, so cached pictures are dropped
     // whenever a plan or photo goes away rather than shown for a newcomer.
-    ++m_generation;
-    m_planCache.clear();
+    {
+        QMutexLocker lock(&m_cacheLock);
+        ++m_generation;
+        m_planCache.clear();
+    }
     emit imagesChanged();
 }
 
@@ -667,7 +735,7 @@ void Backend::apply(const Change &change, bool forward) {
         const QVariantMap &state = forward ? step.after : step.before;
         const bool ok = step.plan ? m_store.restorePlan(step.id, state) : m_store.restore(step.id, state);
         if (!ok) {
-            setError(m_store.error());
+            setError(m_store.message());
             break;
         }
         if (step.plan)
@@ -715,29 +783,65 @@ void Backend::redo() {
         return;
     const Change change = m_redo.takeLast();
     m_undo.append(change);
+    while (m_undo.size() > UndoLimit)
+        m_undo.removeFirst();
     apply(change, true);
     emit historyChanged();
 }
 
 void Backend::setError(const QString &message) {
-    if (message == m_error)
+    Message literal;
+    literal.literal = message;
+    setError(literal);
+}
+
+void Backend::setError(const Message &message) {
+    if (message.context == m_error.context && message.source == m_error.source && message.args == m_error.args &&
+        message.n == m_error.n && message.literal == m_error.literal)
         return;
     m_error = message;
     emit errorChanged();
 }
 
-void Backend::clearError() { setError({}); }
+void Backend::clearError() { setError(Message{}); }
 
-void Backend::setNotice(const QString &message) {
+void Backend::setNotice(const char *source, const QStringList &args) {
+    const Message message = source ? phrase(source, args) : Message{};
+    if (message.source == m_notice.source && message.args == m_notice.args && message.literal == m_notice.literal &&
+        message.context == m_notice.context)
+        return;
     m_notice = message;
     emit noticeChanged();
+}
+
+void Backend::setNotice(const QString &message) {
+    Message literal;
+    literal.literal = message;
+    if (!m_notice.source && literal.literal == m_notice.literal)
+        return;
+    m_notice = literal;
+    emit noticeChanged();
+}
+
+void Backend::clearNotice() { setNotice(static_cast<const char *>(nullptr)); }
+
+void Backend::retranslate() {
+    emit itemsChanged();
+    emit errorChanged();
+    emit noticeChanged();
+    emit busyChanged();
 }
 
 ProjectImageProvider::ProjectImageProvider(Backend *backend, bool photos)
     : QQuickImageProvider(QQuickImageProvider::Image), m_backend(backend), m_photos(photos) {}
 
 QImage ProjectImageProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize) {
+    const int generation = id.section('/', 0, 0).toInt();
     const int key = id.section('/', 1, 1).toInt();
+    // The URL's generation is the project this request was for. A late request
+    // must not read another project's row that reused the id.
+    if (generation != m_backend->generation())
+        return {};
     const QImage image = m_photos ? m_backend->photoImage(key, requestedSize) : m_backend->planImage(key);
     if (size)
         *size = image.size();

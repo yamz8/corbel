@@ -12,6 +12,12 @@ Rectangle {
 
     readonly property var item: backend.selected
     readonly property int itemId: item.id ?? 0
+    readonly property bool dialogOpen: datePopup.opened || photoViewer.opened
+    function closeDialog() {
+        if (photoViewer.opened) { photoViewer.close(); return true }
+        if (datePopup.opened) { datePopup.close(); return true }
+        return false
+    }
 
     function commit() {
         if (!itemId) return
@@ -114,7 +120,7 @@ Rectangle {
                         rightPadding: 6
                         checkable: true
                         checked: current
-                        Material.background: current ? win.statusColor(index) : "#202026"
+                        Material.background: current ? win.statusColor(index) : theme.panel
                         Material.foreground: current ? (win.luminance(win.statusColor(index)) > 0.5 ? "black" : "white") : Material.foreground
                         onClicked: { editor.commit(); backend.setField(editor.itemId, "status", index) }
                     }
@@ -156,7 +162,7 @@ Rectangle {
                         onClicked: datePopup.openAt(editor.item.due)
                     }
                     ToolButton {
-                        visible: !isNaN(editor.item.due)
+                        visible: win.formatDate(editor.item.due) !== ""
                         text: "×"
                         onClicked: backend.setField(editor.itemId, "due", undefined)
                     }
@@ -193,8 +199,10 @@ Rectangle {
                 id: photos
                 objectName: "photoGrid"
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.preferredHeight: cellHeight
+                // Every row is in the editor's own scroll, not a one-row grid
+                // nested inside it, which a short window could not move through.
+                Layout.preferredHeight: Math.max(cellHeight, Math.ceil(Math.max(count, 1) / 3) * cellHeight)
+                interactive: false
                 clip: true
                 cellWidth: width / 3
                 cellHeight: cellWidth * 0.78
@@ -210,7 +218,7 @@ Rectangle {
                         anchors.fill: parent
                         anchors.margins: 3
                         radius: Math.min(4, theme.radius)
-                        color: "#0b0b0d"
+                        color: theme.background
                         clip: true
                         Image {
                             anchors.fill: parent
@@ -261,7 +269,7 @@ Rectangle {
         height: parent ? parent.height - 80 : 600
         modal: true
         padding: 0
-        background: Rectangle { color: "#0b0b0d"; radius: theme.radius }
+        background: Rectangle { color: theme.background; radius: theme.radius }
         Image {
             anchors.fill: parent
             anchors.margins: 12

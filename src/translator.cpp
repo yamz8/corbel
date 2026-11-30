@@ -1,5 +1,6 @@
 #include "translator.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -19,6 +20,24 @@ Translator::Translator(const QString &languageFile, const QString &catalogDirect
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
     connect(&m_debounce, &QTimer::timeout, this, &Translator::reload);
     reload();
+}
+
+Translator::~Translator() {
+    // Unregistered before the catalog goes, since a worker can still be
+    // translating through QCoreApplication while the app shuts down. A test's
+    // translator outliving the application has nothing to unregister from.
+    if (QCoreApplication::instance())
+        QCoreApplication::removeTranslator(this);
+}
+
+QString Translator::language() const {
+    QReadLocker locker(&m_lock);
+    return m_language;
+}
+
+bool Translator::isEmpty() const {
+    QReadLocker locker(&m_lock);
+    return m_strings.isEmpty();
 }
 
 // One registry code on the first line; anything else, or no file, is English.
@@ -80,6 +99,7 @@ QLocale Translator::formatLocale(const QString &language) {
 }
 
 QString Translator::translate(const char *, const char *sourceText, const char *, int n) const {
+    QReadLocker locker(&m_lock);
     // A null string tells Qt there is no translation, so it shows the English.
     const QJsonValue value = m_strings.value(QString::fromUtf8(sourceText));
     if (value.isString())
@@ -107,8 +127,11 @@ void Translator::reload() {
 
     // Catalogs are compiled in, so only a different language needs a reload.
     const QString language = readLanguage(m_languageFile);
-    if (language == m_language)
-        return;
+    {
+        QReadLocker locker(&m_lock);
+        if (language == m_language)
+            return;
+    }
 
     // English first (it carries the plural forms of counted strings), then
     // the base language and the regional file over it (pt, then pt-BR), so a
@@ -126,12 +149,16 @@ void Translator::reload() {
                 strings.insert(it.key(), it.value());
     }
 
-    m_language = language;
-    m_strings = strings;
+    {
+        QWriteLocker locker(&m_lock);
+        m_language = language;
+        m_strings = strings;
+    }
     // Dates, numbers, and Qt's own day and month names follow the language
     // too, and right-to-left languages mirror the window.
     const QLocale locale = formatLocale(language);
     QLocale::setDefault(locale);
-    QGuiApplication::setLayoutDirection(locale.textDirection());
+    if (QGuiApplication::instance())
+        QGuiApplication::setLayoutDirection(locale.textDirection());
     emit changed();
 }

@@ -16,7 +16,7 @@ Rectangle {
         ["1 2 3", qsTr("Open, in progress, done")],
         ["P", qsTr("Add photos")],
         ["Delete", qsTr("Delete the item")],
-        ["Esc", qsTr("Stop editing, then deselect")],
+        ["Esc", qsTr("Close a dialog, stop editing, then deselect")],
         ["[  ]", qsTr("Previous or next floor")],
         ["+ − 0", qsTr("Zoom in, out, to fit")],
         ["Ctrl + " + qsTr("wheel"), qsTr("Zoom at the pointer")],

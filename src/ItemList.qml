@@ -98,7 +98,7 @@ Rectangle {
                 width: ListView.view.width
                 height: 64
                 radius: Math.min(4, theme.radius)
-                color: isSelected ? Qt.alpha(theme.accent, 0.16) : hoverArea.containsMouse ? "#1e1e24" : "transparent"
+                color: isSelected ? Qt.alpha(theme.accent, 0.16) : hoverArea.containsMouse ? Qt.alpha(theme.foreground, 0.08) : "transparent"
                 border.width: isSelected ? 1 : 0
                 border.color: Qt.alpha(theme.accent, 0.5)
 

@@ -1,6 +1,7 @@
 #include <QDir>
 #include <QFile>
 #include <QQmlApplicationEngine>
+#include <QQmlError>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -23,6 +24,7 @@ struct Window {
     Backend *backend = nullptr;
     QQmlApplicationEngine *engine = nullptr;
     QQuickWindow *window = nullptr;
+    QStringList qmlWarnings;
     int first = 0, second = 0;
 
     explicit Window(const QByteArray &language = "en") {
@@ -55,6 +57,15 @@ struct Window {
         backend->openProjectAt(dir.filePath("site.corbel"));
 
         engine = new QQmlApplicationEngine;
+        QObject::connect(engine, &QQmlEngine::warnings, engine, [this](const QList<QQmlError> &errors) {
+            for (const auto &error : errors) {
+                const QString text = error.toString();
+                // The starter itself warns about this, and the binding works.
+                if (text.contains("layoutDirection"))
+                    continue;
+                qmlWarnings << text;
+            }
+        });
         engine->addImageProvider("plan", new ProjectImageProvider(backend, false));
         engine->addImageProvider("photo", new ProjectImageProvider(backend, true));
         engine->rootContext()->setContextProperty("translator", translator);
@@ -69,6 +80,8 @@ struct Window {
         }
     }
     ~Window() {
+        if (!qmlWarnings.isEmpty())
+            QTest::qFail(qPrintable(qmlWarnings.join('\n')), __FILE__, __LINE__);
         delete engine;
         delete backend;
         delete theme;
@@ -265,6 +278,17 @@ private slots:
         scroller->setProperty("contentY", bottom);
         w.settle();
         QVERIFY(w.sceneRect(w.find("photoGrid")).top() < w.window->height());
+    }
+
+    void escapeClosesHelpWithoutDeleting()
+    {
+        Window w;
+        w.key(Qt::Key_Question);
+        QTRY_VERIFY(w.window->property("helpVisible").toBool());
+        w.key(Qt::Key_Escape);
+        QTRY_VERIFY(!w.window->property("helpVisible").toBool());
+        QCOMPARE(w.backend->totalCount(), 2);
+        QCOMPARE(w.backend->selectedId(), 0);
     }
 
     void rightToLeftNotesLabelStepsAsideForText()

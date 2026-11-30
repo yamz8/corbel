@@ -41,7 +41,7 @@ right to left.
 | 1 2 3 | Set open, in progress, done |
 | P | Add photos |
 | Delete | Delete the item |
-| Esc | Stop editing, then deselect |
+| Esc | Close a dialog, stop editing, then deselect |
 | [ ] | Previous or next floor |
 | + − 0 | Zoom in, out, to fit |
 | Ctrl + wheel | Zoom at the pointer |
