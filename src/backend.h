@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QCache>
+#include <QMutex>
 #include <QObject>
 #include <QQuickImageProvider>
 #include <QSize>
@@ -66,7 +67,7 @@ public:
     bool isOpen() const { return m_store.isOpen(); }
     QString projectName() const { return m_name; }
     QString projectPath() const { return m_store.path(); }
-    int generation() const { return m_generation; }
+    int generation() const;
     QVariantList plans() const;
     int currentPlan() const { return m_currentPlan; }
     void setCurrentPlan(int id);
@@ -92,10 +93,10 @@ public:
     bool filtered() const { return !m_filter.isEmpty(); }
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
-    QString error() const { return m_error; }
-    QString notice() const { return m_notice; }
+    QString error() const { return m_error.text(); }
+    QString notice() const { return m_notice.text(); }
     QString lastExport() const { return m_lastExport; }
-    QString busy() const { return m_busy; }
+    QString busy() const { return m_busy.text(); }
 
     const Store &store() const { return m_store; }
     QImage planImage(int id);
@@ -128,8 +129,10 @@ public:
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
     Q_INVOKABLE void clearError();
-    Q_INVOKABLE void clearNotice() { setNotice({}); }
+    Q_INVOKABLE void clearNotice();
     Q_INVOKABLE void openExport();
+    // Rebuilds strings a language switch would otherwise leave in the old language.
+    Q_INVOKABLE void retranslate();
 
 signals:
     void projectChanged();
@@ -163,9 +166,13 @@ private:
     void startAddPhotos(const QStringList &paths);
     bool addLoadedPhotos(int id, const QStringList &paths, const QList<LoadedPhoto> &photos);
     void startExport(const QString &path);
-    void setBusy(const QString &message);
+    void setBusy(const char *source, const QStringList &args = {}, int n = -1);
+    void clearBusy();
     void setError(const QString &message);
+    void setError(const Message &message);
+    void setNotice(const char *source, const QStringList &args = {});
     void setNotice(const QString &message);
+    bool refuseWhileBusy();
     void record(int id, const QVariantMap &before, bool withPhotos);
     void push(const Change &change);
     void setFilter(const ItemFilter &filter);
@@ -192,12 +199,14 @@ private:
     ItemFilter m_filter;
     QList<Change> m_undo;
     QList<Change> m_redo;
-    QString m_error;
-    QString m_notice;
+    Message m_error;
+    Message m_notice;
     QString m_lastExport;
-    QString m_busy;
+    Message m_busy;
     // A plan decodes to tens of megabytes, so only the last few floors seen
-    // are kept, by their size in megabytes.
+    // are kept, by their size in megabytes. The provider thread and the window
+    // both touch it.
+    mutable QMutex m_cacheLock;
     QCache<int, QImage> m_planCache{160};
 };
 

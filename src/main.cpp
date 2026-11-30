@@ -65,6 +65,7 @@ int main(int argc, char *argv[]) {
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+    QObject::connect(&translator, &Translator::changed, &backend, &Backend::retranslate);
     // The engine takes ownership of the image providers.
     engine.addImageProvider("plan", new ProjectImageProvider(&backend, false));
     engine.addImageProvider("photo", new ProjectImageProvider(&backend, true));

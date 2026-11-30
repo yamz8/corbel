@@ -11,18 +11,23 @@ ApplicationWindow {
     minimumHeight: 560
     visible: true
     title: backend.isOpen ? backend.projectName + " — Corbel" : "Corbel"
-    color: "#0e0e10"
+    color: theme.background
 
-    Material.theme: Material.Dark
+    Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
+    Material.foreground: theme.foreground
+    Material.background: theme.background
     Material.roundedScale: theme.radius
 
-    readonly property color panel: "#16161a"
-    readonly property color line: "#2a2a31"
-    readonly property color muted: "#9a9aa3"
+    readonly property color panel: theme.panel
+    readonly property color line: theme.line
+    readonly property color muted: theme.muted
     property bool helpVisible: false
-    // Single-key shortcuts stand aside while a text field has the keyboard.
+    // Single-key shortcuts stand aside while a text field has the keyboard,
+    // and every shortcut stands aside while a dialog is up, so Escape can
+    // dismiss it and Q does not quit through a confirmation.
     readonly property bool typing: activeFocusItem !== null && activeFocusItem.hasOwnProperty("cursorPosition")
+    readonly property bool dialogOpen: helpVisible || renamePopup.opened || deleteFloorPopup.opened || floorMenu.opened || editor.dialogOpen
     readonly property bool hasPlan: backend.isOpen && backend.plans.length > 0
     readonly property bool rtl: Qt.application.layoutDirection === Qt.RightToLeft
     // Material's outlined fields leave the gap for a floating label on the
@@ -54,33 +59,37 @@ ApplicationWindow {
         return date && !isNaN(date) ? date.toLocaleDateString(Qt.locale(), Locale.ShortFormat) : ""
     }
 
-    Shortcut { sequences: ["?", "Shift+?"]; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: win.helpVisible = !win.helpVisible }
-    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: Qt.quit() }
-    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; enabled: !win.typing && win.hasPlan; onActivated: planView.addAtPointer() }
-    Shortcut { sequences: [StandardKey.New]; context: Qt.ApplicationShortcut; onActivated: backend.newProject() }
-    Shortcut { sequences: [StandardKey.Open]; context: Qt.ApplicationShortcut; onActivated: backend.openProject() }
-    Shortcut { sequence: "I"; context: Qt.ApplicationShortcut; enabled: !win.typing && backend.isOpen; onActivated: backend.importPlan() }
-    Shortcut { sequence: "Ctrl+E"; context: Qt.ApplicationShortcut; enabled: backend.isOpen; onActivated: backend.exportReport() }
-    Shortcut { sequence: "P"; context: Qt.ApplicationShortcut; enabled: !win.typing && backend.selectedId > 0; onActivated: backend.addPhotos() }
-    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: { editor.commit(); backend.undo() } }
-    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: backend.redo() }
-    Shortcut { sequences: [StandardKey.Delete, "Backspace"]; context: Qt.ApplicationShortcut; enabled: !win.typing && backend.selectedId > 0; onActivated: backend.removeItem(backend.selectedId) }
-    Shortcut { sequences: ["Down", "J"]; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: { editor.commit(); backend.selectRelative(1) } }
-    Shortcut { sequences: ["Up", "K"]; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: { editor.commit(); backend.selectRelative(-1) } }
-    Shortcut { sequence: "1"; context: Qt.ApplicationShortcut; enabled: !win.typing && backend.selectedId > 0; onActivated: backend.setField(backend.selectedId, "status", 0) }
-    Shortcut { sequence: "2"; context: Qt.ApplicationShortcut; enabled: !win.typing && backend.selectedId > 0; onActivated: backend.setField(backend.selectedId, "status", 1) }
-    Shortcut { sequence: "3"; context: Qt.ApplicationShortcut; enabled: !win.typing && backend.selectedId > 0; onActivated: backend.setField(backend.selectedId, "status", 2) }
-    Shortcut { sequence: "Return"; context: Qt.ApplicationShortcut; enabled: !win.typing && backend.selectedId > 0; onActivated: editor.focusTitle() }
-    Shortcut { sequence: "]"; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: floorBar.step(1) }
-    Shortcut { sequence: "["; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: floorBar.step(-1) }
-    Shortcut { sequences: ["+", "="]; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: planView.zoomBy(1.25) }
-    Shortcut { sequence: "-"; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: planView.zoomBy(0.8) }
-    Shortcut { sequence: "0"; context: Qt.ApplicationShortcut; enabled: !win.typing; onActivated: planView.fit() }
+    Shortcut { sequences: ["?", "Shift+?"]; context: Qt.ApplicationShortcut; enabled: !win.typing && (!win.dialogOpen || win.helpVisible); onActivated: win.helpVisible = !win.helpVisible }
+    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen; onActivated: Qt.quit() }
+    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen && win.hasPlan; onActivated: planView.addAtPointer() }
+    Shortcut { sequences: [StandardKey.New]; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.newProject() }
+    Shortcut { sequences: [StandardKey.Open]; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.openProject() }
+    Shortcut { sequence: "I"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen && backend.isOpen; onActivated: backend.importPlan() }
+    Shortcut { sequence: "Ctrl+E"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && backend.isOpen; onActivated: backend.exportReport() }
+    Shortcut { sequence: "P"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen && backend.selectedId > 0; onActivated: backend.addPhotos() }
+    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen; onActivated: { editor.commit(); backend.undo() } }
+    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen; onActivated: { editor.commit(); backend.redo() } }
+    Shortcut { sequences: [StandardKey.Delete, "Backspace"]; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen && backend.selectedId > 0; onActivated: backend.removeItem(backend.selectedId) }
+    Shortcut { sequences: ["Down", "J"]; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen; onActivated: { editor.commit(); backend.selectRelative(1) } }
+    Shortcut { sequences: ["Up", "K"]; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen; onActivated: { editor.commit(); backend.selectRelative(-1) } }
+    Shortcut { sequence: "1"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen && backend.selectedId > 0; onActivated: backend.setField(backend.selectedId, "status", 0) }
+    Shortcut { sequence: "2"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen && backend.selectedId > 0; onActivated: backend.setField(backend.selectedId, "status", 1) }
+    Shortcut { sequence: "3"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen && backend.selectedId > 0; onActivated: backend.setField(backend.selectedId, "status", 2) }
+    Shortcut { sequence: "Return"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen && backend.selectedId > 0; onActivated: editor.focusTitle() }
+    Shortcut { sequence: "]"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen; onActivated: floorBar.step(1) }
+    Shortcut { sequence: "["; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen; onActivated: floorBar.step(-1) }
+    Shortcut { sequences: ["+", "="]; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen; onActivated: planView.zoomBy(1.25) }
+    Shortcut { sequence: "-"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen; onActivated: planView.zoomBy(0.8) }
+    Shortcut { sequence: "0"; context: Qt.ApplicationShortcut; enabled: !win.typing && !win.dialogOpen; onActivated: planView.fit() }
     Shortcut {
         sequence: "Escape"
         context: Qt.ApplicationShortcut
         onActivated: {
             if (win.helpVisible) win.helpVisible = false
+            else if (floorMenu.opened) floorMenu.close()
+            else if (renamePopup.opened) renamePopup.close()
+            else if (deleteFloorPopup.opened) deleteFloorPopup.close()
+            else if (editor.closeDialog()) {}
             else if (win.typing) { editor.commit(); planView.forceActiveFocus() }
             else win.selectItem(0)
         }
@@ -223,7 +232,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.preferredHeight: errorText.implicitHeight + 20
                 visible: backend.error !== ""
-                color: Qt.rgba(0.9, 0.28, 0.3, 0.18)
+                color: Qt.alpha(theme.open, 0.18)
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 16
@@ -371,6 +380,8 @@ ApplicationWindow {
             background: Rectangle { color: win.panel; radius: theme.radius; border.color: win.line }
             contentItem: ColumnLayout {
                 spacing: 12
+                LayoutMirroring.enabled: win.rtl
+                LayoutMirroring.childrenInherit: true
                 TextField {
                     id: renameField
                     Layout.fillWidth: true
@@ -413,6 +424,8 @@ ApplicationWindow {
             background: Rectangle { color: win.panel; radius: theme.radius; border.color: win.line }
             contentItem: ColumnLayout {
                 spacing: 14
+                LayoutMirroring.enabled: win.rtl
+                LayoutMirroring.childrenInherit: true
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap

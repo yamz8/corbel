@@ -19,7 +19,7 @@ namespace {
 constexpr int PlanLongSide = 4000;
 constexpr int PhotoLongSide = 2000;
 
-QString tr(const char *text) { return QCoreApplication::translate("Import", text); }
+#define tr(text) QCoreApplication::translate("Import", text)
 
 QImage readImage(const QString &path, int longSide, QString *error) {
     QImageReader reader(path);

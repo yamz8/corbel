@@ -6,8 +6,22 @@
 #include <QHash>
 #include <QImage>
 #include <QList>
+#include <QRecursiveMutex>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
+
+// A message kept in English until it is shown, so a language switch rebuilds it.
+struct Message {
+    const char *context = "Store";
+    const char *source = nullptr;
+    QStringList args;
+    int n = -1;
+    QString literal;
+
+    bool isEmpty() const { return !source && literal.isEmpty(); }
+    QString text() const;
+};
 
 // The states a punch list item moves through, in order.
 enum class Status { Open = 0, InProgress = 1, Done = 2 };
@@ -69,9 +83,10 @@ public:
     bool create(const QString &path, const QString &name);
     bool open(const QString &path);
     void close();
-    bool isOpen() const { return !m_connection.isEmpty(); }
-    QString path() const { return m_path; }
-    QString error() const { return m_error; }
+    bool isOpen() const;
+    QString path() const;
+    QString error() const;
+    Message message() const;
 
     QString name() const;
     bool setName(const QString &name);
@@ -119,9 +134,11 @@ private:
     bool connect(const QString &path);
     bool deleteItemRows(int id);
     bool restoreItemRows(int id, const QVariantMap &snapshot);
-    bool fail(const QString &message) const;
+    bool failSource(const char *source, const QStringList &args = {}) const;
+    bool failLiteral(const QString &literal) const;
 
     QString m_connection;
     QString m_path;
-    mutable QString m_error;
+    mutable Message m_message;
+    mutable QRecursiveMutex m_mutex;
 };

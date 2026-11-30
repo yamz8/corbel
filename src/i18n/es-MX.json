@@ -9,7 +9,8 @@
   "Open, in progress, done": "Abierto, en curso, terminado",
   "Add photos": "Agregar fotos",
   "Delete the item": "Eliminar el elemento",
-  "Stop editing, then deselect": "Dejar de editar y luego deseleccionar",
+  "Close a dialog, stop editing, then deselect": "Cierra un diálogo, deja de editar y luego anula la selección",
+  "Wait until the current work finishes.": "Espera a que termine el trabajo en curso.",
   "Previous or next floor": "Nivel anterior o siguiente",
   "Zoom in, out, to fit": "Acercar, alejar, ajustar",
   "wheel": "rueda",
@@ -133,6 +134,7 @@
   "Exporting %1…": "Exportando %1…",
   "Adding %n photos…": {
     "one": "Agregando %n foto…",
+    "many": "Agregando %n de fotos…",
     "other": "Agregando %n fotos…"
   }
 }

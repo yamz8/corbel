@@ -1,0 +1,43 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    # The app is built against Arch's Qt, so it's tested there. Corbel is not
+    # in omarchy-pkgs yet, so the dependencies are the ones in pkgbuild/PKGBUILD.
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install git for the checkout
+        run: pacman -Syu --noconfirm --needed git
+
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          source pkgbuild/PKGBUILD
+          pacman -S --noconfirm --needed base-devel dbus ttf-dejavu "${depends[@]}" "${makedepends[@]}"
+
+      - name: Set up a user and a locale like a desktop's
+        run: |
+          useradd -m tester
+          chown -R tester .
+          sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
+          locale-gen
+
+      - name: Build
+        run: su tester -c bin/build
+
+      - name: Test
+        run: su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test'

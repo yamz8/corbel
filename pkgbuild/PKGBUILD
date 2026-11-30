@@ -1,3 +1,5 @@
+# Local installer for this checkout. A clean chroot package belongs in
+# omarchy-pkgs and builds from a release tarball; this file is what bin/install uses.
 pkgname=corbel
 pkgver=0.2.0
 pkgrel=1

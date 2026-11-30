@@ -33,6 +33,8 @@ Popup {
 
     contentItem: ColumnLayout {
         spacing: 8
+        LayoutMirroring.enabled: win.rtl
+        LayoutMirroring.childrenInherit: true
         RowLayout {
             Layout.fillWidth: true
             ToolButton { text: "‹"; font.pixelSize: 20; onClicked: popup.step(-1) }
@@ -61,7 +63,7 @@ Popup {
                 implicitWidth: 40
                 implicitHeight: 34
                 radius: Math.min(4, theme.radius)
-                color: chosen ? theme.accent : model.today ? "#26262d" : "transparent"
+                color: chosen ? theme.accent : model.today ? Qt.alpha(theme.foreground, 0.12) : "transparent"
                 opacity: model.month === popup.month ? 1 : 0.35
                 Label {
                     anchors.centerIn: parent

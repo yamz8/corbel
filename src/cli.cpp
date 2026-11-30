@@ -387,13 +387,31 @@ int exportReport(const QStringList &arguments) {
 int skill(const QStringList &arguments) {
     if (arguments.value(2) != "install")
         return fail("Usage: corbel skill install");
-    const QString directory = QDir::homePath() + "/.claude/skills/corbel";
     QFile source(":/skill.md");
-    if (!QDir().mkpath(directory) || !source.open(QIODevice::ReadOnly))
+    if (!source.open(QIODevice::ReadOnly))
+        return fail("The skill is missing from this build.");
+    const QByteArray text = source.readAll();
+    const QDir home = QDir::home();
+    // Agents on this desktop read ~/.agents/skills. Claude Code still looks in
+    // its own directory, so link that at the shared copy.
+    const QString directory = home.filePath(".agents/skills/corbel");
+    if (!QDir().mkpath(directory))
         return fail("Could not install the skill to " + directory);
     QSaveFile target(directory + "/SKILL.md");
-    if (!target.open(QIODevice::WriteOnly) || target.write(source.readAll()) < 0 || !target.commit())
+    target.setDirectWriteFallback(false);
+    if (!target.open(QIODevice::WriteOnly) || target.write(text) != text.size() || !target.commit())
         return fail("Could not write " + target.fileName());
+    const QString link = home.filePath(".claude/skills/corbel");
+    if (!QFileInfo::exists(link)) {
+        if (!home.mkpath(".claude/skills") || !QFile::link("../../.agents/skills/corbel", link))
+            return fail("Could not link " + link);
+    } else if (QFileInfo(link).isDir() && !QFileInfo(link).isSymLink()) {
+        // An older install wrote the file here instead of linking it.
+        QSaveFile legacy(link + "/SKILL.md");
+        legacy.setDirectWriteFallback(false);
+        if (!legacy.open(QIODevice::WriteOnly) || legacy.write(text) != text.size() || !legacy.commit())
+            return fail("Could not write " + legacy.fileName());
+    }
     print(stdout, "Installed " + target.fileName());
     return 0;
 }

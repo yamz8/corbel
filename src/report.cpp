@@ -14,7 +14,7 @@
 #include <QSaveFile>
 
 namespace {
-QString tr(const char *text) { return QCoreApplication::translate("Report", text); }
+#define tr(text) QCoreApplication::translate("Report", text)
 
 constexpr int Dpi = 150;
 const QColor Ink(0x1d, 0x1d, 0x1f);
@@ -105,6 +105,9 @@ QString filterDescription(const Store &store, const ItemFilter &filter) {
 
 bool writeReport(const Store &store, const QString &path, const ItemFilter &filter, QString *error) {
     QSaveFile file(path);
+    // A directory that cannot hold a temp file fails the save, rather than
+    // truncating the report and rewriting it in place.
+    file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly)) {
         *error = tr("Could not write %1: %2").arg(path, file.errorString());
         return false;

@@ -69,7 +69,7 @@ Item {
         function onSelectionChanged() { Qt.callLater(view.reveal, backend.selectedId) }
     }
 
-    Rectangle { anchors.fill: parent; color: "#0b0b0d" }
+    Rectangle { anchors.fill: parent; color: theme.background }
 
     Flickable {
         id: flick
@@ -203,7 +203,7 @@ Item {
                 rightPadding: leftPadding
                 font.pixelSize: modelData.factor === 0 ? 14 : 20
                 flat: false
-                Material.background: "#202026"
+                Material.background: theme.panel
                 onClicked: modelData.factor === 0 ? view.fit() : view.zoomBy(modelData.factor)
             }
         }
